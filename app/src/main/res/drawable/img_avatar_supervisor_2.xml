@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Soft emerald-mint backdrop -->
+    <path
+        android:fillColor="#D1FAE5"
+        android:pathData="M0,0h120v120h-120z" />
+    <!-- Shoulders / Neat Polo Shirt -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M20,120 C22,92 38,80 60,80 C82,80 98,92 100,120 Z" />
+    <!-- ID Lanyard -->
+    <path
+        android:fillColor="#115E59"
+        android:pathData="M47,80 L57,108 L63,108 L73,80 L69,80 L60,102 L51,80 Z" />
+    <path
+        android:fillColor="#FEF3C7"
+        android:pathData="M54,106h12v14h-12z" />
+    <!-- Neck -->
+    <path
+        android:fillColor="#BC714C"
+        android:pathData="M51,68 L69,68 L69,85 C69,89 51,89 51,85 Z" />
+    <!-- Face -->
+    <path
+        android:fillColor="#CC825C"
+        android:pathData="M38,44 C38,31 48,24 60,24 C72,24 82,31 82,44 L82,57 C82,70 72,77 60,77 C48,77 38,70 38,57 Z" />
+    <!-- Hair -->
+    <path
+        android:fillColor="#1C1917"
+        android:pathData="M37,46 C36,27 47,19 60,19 C73,19 84,27 83,46 C78,36 69,33 60,33 C51,33 42,36 37,46 Z" />
+    <!-- Eyes & Smile -->
+    <path
+        android:fillColor="#1C1917"
+        android:pathData="M50,50m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#1C1917"
+        android:pathData="M70,50m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53,63 C57,67 63,67 67,63 Z" />
+</vector>

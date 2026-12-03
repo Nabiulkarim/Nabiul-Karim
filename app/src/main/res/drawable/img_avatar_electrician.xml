@@ -1,0 +1,64 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Warm amber-sky circular backdrop -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M0,0h120v120h-120z" />
+    <!-- Subtle gear/spark accent circles -->
+    <path
+        android:fillColor="#BFDBFE"
+        android:pathData="M96,26m-14,0a14,14 0,1 1,28 0a14,14 0,1 1,-28 0" />
+    <!-- Shoulders / Work Jacket -->
+    <path
+        android:fillColor="#1E40AF"
+        android:pathData="M20,120 C22,92 38,80 60,80 C82,80 98,92 100,120 Z" />
+    <!-- Collar & High-vis yellow stripe -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M34,88 L44,120 L51,120 L42,84 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M86,88 L76,120 L69,120 L78,84 Z" />
+    <!-- Neck -->
+    <path
+        android:fillColor="#B46945"
+        android:pathData="M51,68 L69,68 L69,85 C69,89 51,89 51,85 Z" />
+    <!-- Ears -->
+    <path
+        android:fillColor="#B46945"
+        android:pathData="M36,52 C33,52 32,61 36,62 Z" />
+    <path
+        android:fillColor="#B46945"
+        android:pathData="M84,52 C87,52 88,61 84,62 Z" />
+    <!-- Face -->
+    <path
+        android:fillColor="#C67B53"
+        android:pathData="M38,44 C38,31 48,26 60,26 C72,26 82,31 82,44 L82,56 C82,69 72,76 60,76 C48,76 38,69 38,56 Z" />
+    <!-- Hair -->
+    <path
+        android:fillColor="#1F1A17"
+        android:pathData="M38,44 C38,30 48,24 60,24 C72,24 82,30 82,44 C77,38 69,36 60,36 C51,36 43,38 38,44 Z" />
+    <!-- Safety Helmet -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M36,38 C37,22 47,16 60,16 C73,16 83,22 84,38 Z" />
+    <path
+        android:fillColor="#D97706"
+        android:pathData="M32,37 L88,37 C89,40 87,41 84,41 L36,41 C33,41 31,40 32,37 Z" />
+    <!-- Eyes & Smile -->
+    <path
+        android:fillColor="#1F1A17"
+        android:pathData="M50,51m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#1F1A17"
+        android:pathData="M70,51m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#2A1C16"
+        android:pathData="M52,63 C55,67 65,67 68,63 C66,69 54,69 52,63 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,63.5 C57,65.5 63,65.5 66,63.5 Z" />
+</vector>

@@ -1,0 +1,6 @@
+{
+  "name": "KajHisab",
+  "description": "Bilingual Bengali and English work hour, attendance, and wage tracker with worker passbook and unlimited controllers portal",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
