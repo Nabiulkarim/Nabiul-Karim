@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Singleton bootstrap metadata tracking the primary admin phone number.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "primaryAdminPhone": { "type": "string", "description": "E.164 phone of the primary admin." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["initialized", "primaryAdminPhone", "updatedAt"]
+    },
+    "AuthorizedController": {
+      "title": "AuthorizedController",
+      "description": "Phone-keyed RBAC entry for up to 5 authorized controllers.",
+      "type": "object",
+      "properties": {
+        "controllerId": { "type": "string" },
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "phoneE164": { "type": "string" },
+        "role": { "type": "string", "enum": ["PRIMARY_ADMIN", "SITE_CONTROLLER", "VIEWER_AUDITOR"] },
+        "employeeId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["controllerId", "name", "mobile", "phoneE164", "role", "employeeId", "updatedAt"]
+    },
+    "Controller": {
+      "title": "Controller",
+      "description": "Authorized site controller profile (PIN omitted from cloud storage).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "role": { "type": "string", "enum": ["PRIMARY_ADMIN", "SITE_CONTROLLER", "VIEWER_AUDITOR"] },
+        "photoUri": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "mobile", "employeeId", "role", "createdAt", "updatedAt"]
+    },
+    "WorkerPhoneLookup": {
+      "title": "WorkerPhoneLookup",
+      "description": "Phone-keyed lookup mapping E.164 phone to workerId for private passbook access.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string" },
+        "mobile": { "type": "string" },
+        "phoneE164": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "mobile", "phoneE164", "updatedAt"]
+    },
+    "Worker": {
+      "title": "Worker",
+      "description": "Artisan or worker ledger profile and active shift state.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "mobile": { "type": "string" },
+        "hourlyRate": { "type": "number" },
+        "isCheckedIn": { "type": "boolean" },
+        "activeStartTime": { "type": "integer" },
+        "activeRateApplied": { "type": "number" },
+        "activeRecordedById": { "type": "string" },
+        "activeRecordedByName": { "type": "string" },
+        "activeCheckInLocation": { "type": "string" },
+        "lastUpdatedBy": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "role", "mobile", "hourlyRate", "isCheckedIn", "activeCheckInLocation", "lastUpdatedBy", "employeeId", "createdAt", "updatedAt"]
+    },
+    "WorkLog": {
+      "title": "WorkLog",
+      "description": "Completed shift work log with locked hourly rate and GPS tags.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "startTime": { "type": "integer" },
+        "endTime": { "type": "integer" },
+        "durationMillis": { "type": "integer" },
+        "rateApplied": { "type": "number" },
+        "earnedAmount": { "type": "number" },
+        "recordedById": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "checkInLocation": { "type": "string" },
+        "checkOutLocation": { "type": "string" },
+        "note": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "workerName", "startTime", "endTime", "durationMillis", "rateApplied", "earnedAmount", "recordedById", "recordedByName", "checkInLocation", "checkOutLocation", "note", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Wage payout or advance recorded for a worker.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "amount": { "type": "number" },
+        "mode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer"] },
+        "paymentDate": { "type": "integer" },
+        "note": { "type": "string" },
+        "recordedById": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "workerName", "amount", "mode", "paymentDate", "note", "recordedById", "recordedByName", "updatedAt"]
+    },
+    "RateChange": {
+      "title": "RateChange",
+      "description": "Audit record of hourly rate changes for a worker.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "oldRate": { "type": "number" },
+        "newRate": { "type": "number" },
+        "recordedById": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "changedAt": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "workerName", "oldRate", "newRate", "recordedById", "recordedByName", "changedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "Workspace initialization metadata."
+    },
+    "/authorized_controllers/{phoneE164}": {
+      "schema": { "$ref": "#/entities/AuthorizedController" },
+      "description": "Authorized controller phone RBAC lookup (max 5 controllers)."
+    },
+    "/controllers/{controllerId}": {
+      "schema": { "$ref": "#/entities/Controller" },
+      "description": "Authorized controller profiles synced across devices."
+    },
+    "/worker_phones/{phoneE164}": {
+      "schema": { "$ref": "#/entities/WorkerPhoneLookup" },
+      "description": "Phone E.164 to workerId mapping for worker passbook auth."
+    },
+    "/workers/{workerId}": {
+      "schema": { "$ref": "#/entities/Worker" },
+      "description": "Worker ledger profiles and live check-in state."
+    },
+    "/work_logs/{logId}": {
+      "schema": { "$ref": "#/entities/WorkLog" },
+      "description": "Completed shift logs with locked rate and GPS tags."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Recorded wage payments and advances."
+    },
+    "/rate_changes/{rateChangeId}": {
+      "schema": { "$ref": "#/entities/RateChange" },
+      "description": "Historical hourly rate audit trail."
+    }
+  }
+}

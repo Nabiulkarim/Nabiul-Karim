@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,8 +37,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Icon
@@ -43,6 +51,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -175,6 +186,7 @@ fun LiveStopwatchBanner(
   rateApplied: Double,
   nowMillis: Long,
   recordedByName: String?,
+  checkInLocation: String = "",
   modifier: Modifier = Modifier,
 ) {
   val elapsed = (nowMillis - startTimeMillis).coerceAtLeast(0L)
@@ -191,7 +203,7 @@ fun LiveStopwatchBanner(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Column {
+      Column(modifier = Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(
             imageVector = Icons.Rounded.Schedule,
@@ -214,6 +226,24 @@ fun LiveStopwatchBanner(
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFF14532D),
           )
+        }
+        if (checkInLocation.isNotBlank()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.LocationOn,
+              contentDescription = null,
+              tint = Color(0xFF14532D),
+              modifier = Modifier.size(12.dp),
+            )
+            Text(
+              text = checkInLocation,
+              style = MaterialTheme.typography.labelSmall,
+              color = Color(0xFF14532D),
+            )
+          }
         }
       }
 
@@ -353,17 +383,102 @@ fun AvatarPickerSection(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  var cameraMessage by remember { mutableStateOf<String?>(null) }
+
   val photoPickerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.PickVisualMedia(),
       onResult = { uri ->
         if (uri != null) {
-          PhotoUtils.copyPickedImageToInternalStorage(context, uri)?.let { savedUri ->
-            onPhotoSelected(savedUri)
+          cameraMessage = null
+          pendingCropUri = uri
+        }
+      },
+    )
+
+  val galleryIntentLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult(),
+      onResult = { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+          result.data?.data?.let { uri ->
+            cameraMessage = null
+            pendingCropUri = uri
           }
         }
       },
     )
+
+  val takePictureLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.TakePicture(),
+      onResult = { success ->
+        val captured = pendingCameraUri
+        pendingCameraUri = null
+        if (success && captured != null) {
+          cameraMessage = null
+          pendingCropUri = captured
+        }
+      },
+    )
+
+  fun launchCameraCapture() {
+    val uri = PhotoUtils.createTempCameraImageUri(context)
+    if (uri != null) {
+      pendingCameraUri = uri
+      runCatching { takePictureLauncher.launch(uri) }
+        .onFailure {
+          pendingCameraUri = null
+          cameraMessage = "Camera app not available on this device"
+        }
+    } else {
+      cameraMessage = "Could not prepare camera file"
+    }
+  }
+
+  val cameraPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        cameraMessage = null
+        launchCameraCapture()
+      } else {
+        cameraMessage = "Camera permission denied • ক্যামেরা পারমিশন দিন"
+      }
+    }
+
+  fun launchGalleryPicker() {
+    if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)) {
+      photoPickerLauncher.launch(
+        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+      )
+    } else {
+      val pickIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+      if (pickIntent.resolveActivity(context.packageManager) != null) {
+        galleryIntentLauncher.launch(pickIntent)
+      } else {
+        photoPickerLauncher.launch(
+          PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+      }
+    }
+  }
+
+  pendingCropUri?.let { sourceUri ->
+    ImageCropDialog(
+      sourceUri = sourceUri,
+      onDismiss = { pendingCropUri = null },
+      onCropped = { savedUri ->
+        pendingCropUri = null
+        onPhotoSelected(savedUri)
+      },
+    )
+  }
+
+  val isCustomLocalPhoto =
+    !selectedPhotoUri.isNullOrBlank() &&
+      PhotoUtils.resolvePresetDrawable(selectedPhotoUri, fallbackIsController = isController) == null
 
   Column(
     modifier =
@@ -391,20 +506,52 @@ fun AvatarPickerSection(
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Bold,
         )
-        OutlinedButton(
-          onClick = {
-            photoPickerLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-          },
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.height(48.dp),
-        ) {
-          Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Pick From Gallery • গ্যালারি", fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedButton(
+            onClick = {
+              if (PhotoUtils.hasCameraPermission(context)) {
+                launchCameraCapture()
+              } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+              }
+            },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.height(48.dp),
+          ) {
+            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Camera", fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = { launchGalleryPicker() },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.height(48.dp),
+          ) {
+            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Gallery", fontSize = 12.sp)
+          }
+        }
+        if (isCustomLocalPhoto) {
+          OutlinedButton(
+            onClick = { selectedPhotoUri?.let { pendingCropUri = Uri.parse(it) } },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.height(48.dp),
+          ) {
+            Icon(Icons.Rounded.Crop, contentDescription = "Crop current photo", modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Crop Current • ক্রপ", fontSize = 12.sp)
+          }
         }
       }
+    }
+
+    cameraMessage?.let { msg ->
+      Text(
+        text = msg,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+      )
     }
 
     Text(

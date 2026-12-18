@@ -15,6 +15,9 @@ interface ControllerDao {
   @Query("SELECT * FROM controllers ORDER BY createdAt ASC")
   suspend fun getAllOnce(): List<ControllerEntity>
 
+  @Query("SELECT * FROM controllers WHERE id = :id LIMIT 1")
+  suspend fun getById(id: String): ControllerEntity?
+
   @Query("SELECT * FROM controllers WHERE mobile = :mobile LIMIT 1")
   suspend fun getByMobile(mobile: String): ControllerEntity?
 
@@ -84,6 +87,9 @@ interface WorkLogDao {
   @Query("SELECT * FROM work_logs ORDER BY endTime DESC")
   fun observeAll(): Flow<List<WorkLogEntity>>
 
+  @Query("SELECT * FROM work_logs ORDER BY endTime DESC")
+  suspend fun getAllOnce(): List<WorkLogEntity>
+
   @Query("SELECT * FROM work_logs WHERE workerId = :workerId ORDER BY endTime DESC")
   fun observeByWorker(workerId: String): Flow<List<WorkLogEntity>>
 
@@ -105,6 +111,9 @@ interface PaymentDao {
   @Query("SELECT * FROM payments ORDER BY paymentDate DESC")
   fun observeAll(): Flow<List<PaymentEntity>>
 
+  @Query("SELECT * FROM payments ORDER BY paymentDate DESC")
+  suspend fun getAllOnce(): List<PaymentEntity>
+
   @Query("SELECT * FROM payments WHERE workerId = :workerId ORDER BY paymentDate DESC")
   fun observeByWorker(workerId: String): Flow<List<PaymentEntity>>
 
@@ -125,6 +134,9 @@ interface PaymentDao {
 interface RateChangeDao {
   @Query("SELECT * FROM rate_changes ORDER BY changedAt DESC")
   fun observeAll(): Flow<List<RateChangeEntity>>
+
+  @Query("SELECT * FROM rate_changes ORDER BY changedAt DESC")
+  suspend fun getAllOnce(): List<RateChangeEntity>
 
   @Query("SELECT * FROM rate_changes WHERE workerId = :workerId ORDER BY changedAt DESC")
   fun observeByWorker(workerId: String): Flow<List<RateChangeEntity>>

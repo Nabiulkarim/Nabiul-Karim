@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     PaymentEntity::class,
     RateChangeEntity::class,
   ],
-  version = 3,
+  version = 5,
   exportSchema = false,
 )
 abstract class KajHisabDatabase : RoomDatabase() {
@@ -45,6 +45,33 @@ abstract class KajHisabDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE workers ADD COLUMN activeCheckInLocation TEXT NOT NULL DEFAULT ''"
+          )
+          db.execSQL(
+            "ALTER TABLE work_logs ADD COLUMN checkInLocation TEXT NOT NULL DEFAULT ''"
+          )
+          db.execSQL(
+            "ALTER TABLE work_logs ADD COLUMN checkOutLocation TEXT NOT NULL DEFAULT ''"
+          )
+        }
+      }
+
+    private val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE controllers ADD COLUMN role TEXT NOT NULL DEFAULT 'SITE_CONTROLLER'"
+          )
+          db.execSQL(
+            "UPDATE controllers SET role = 'PRIMARY_ADMIN' WHERE id = 'ctrl-suman'"
+          )
+        }
+      }
+
     fun getInstance(context: Context): KajHisabDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -54,7 +81,7 @@ abstract class KajHisabDatabase : RoomDatabase() {
                 KajHisabDatabase::class.java,
                 "kajhisab_ledger.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .fallbackToDestructiveMigration(dropAllTables = true)
               .build()
               .also { INSTANCE = it }

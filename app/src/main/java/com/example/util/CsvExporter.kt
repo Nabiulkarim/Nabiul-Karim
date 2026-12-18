@@ -14,7 +14,7 @@ object CsvExporter {
     workerEmployeeIds: Map<String, String> = emptyMap(),
   ): String {
     val sb = StringBuilder()
-    sb.appendLine("Log ID,Employee ID,Worker Name,Start Time,End Time,Duration (Hours),Rate Applied (INR/hr),Earned (INR),Recorded By,Note")
+    sb.appendLine("Log ID,Employee ID,Worker Name,Start Time,End Time,Duration (Hours),Rate Applied (INR/hr),Earned (INR),Recorded By,Check-In Location,Check-Out Location,Note")
     logs.forEach { log ->
       val hours = String.format(Locale.US, "%.2f", log.durationMillis / 3_600_000.0)
       val earned = String.format(Locale.US, "%.2f", log.earnedAmount)
@@ -31,6 +31,8 @@ object CsvExporter {
           rate,
           earned,
           log.recordedByName,
+          log.checkInLocation,
+          log.checkOutLocation,
           log.note,
         ).joinToString(",") { escapeCsv(it) }
       )

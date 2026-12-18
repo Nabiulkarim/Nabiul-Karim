@@ -1,11 +1,15 @@
 package com.example.data.local
 
 import androidx.room.withTransaction
+import com.example.data.remote.FirestoreSyncManager
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
 
-class KajHisabRepository(private val db: KajHisabDatabase) {
+class KajHisabRepository(
+  private val db: KajHisabDatabase,
+  private val syncManager: FirestoreSyncManager? = null,
+) {
   private val controllerDao = db.controllerDao()
   private val workerDao = db.workerDao()
   private val workLogDao = db.workLogDao()
@@ -42,7 +46,6 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
         if (controllerDao.count() == 0) {
           controllerDao.insertAll(SampleDataSeed.controllers())
         }
-        // Backfill default avatar photos & employee IDs for migrated rows
         val defaultControllerPhotos =
           mapOf(
             SampleDataSeed.CONTROLLER_1_ID to SampleDataSeed.PRESET_SUPERVISOR_1,
@@ -52,6 +55,11 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
           mapOf(
             SampleDataSeed.CONTROLLER_1_ID to "KH-C001",
             SampleDataSeed.CONTROLLER_2_ID to "KH-C002",
+          )
+        val defaultControllerRoles =
+          mapOf(
+            SampleDataSeed.CONTROLLER_1_ID to ControllerRole.PRIMARY_ADMIN,
+            SampleDataSeed.CONTROLLER_2_ID to ControllerRole.SITE_CONTROLLER,
           )
         var nextCtrlNum = 3
         controllerDao.getAllOnce().forEach { ctrl ->
@@ -68,8 +76,16 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
             } else {
               ctrl.employeeId
             }
-          if (newPhoto != ctrl.photoUri || newEmpId != ctrl.employeeId) {
-            controllerDao.update(ctrl.copy(photoUri = newPhoto, employeeId = newEmpId))
+          val normalizedRole =
+            if (ctrl.role.isBlank()) {
+              defaultControllerRoles[ctrl.id] ?: ControllerRole.SITE_CONTROLLER
+            } else {
+              ControllerRole.normalize(ctrl.role)
+            }
+          if (newPhoto != ctrl.photoUri || newEmpId != ctrl.employeeId || normalizedRole != ctrl.role) {
+            controllerDao.update(
+              ctrl.copy(photoUri = newPhoto, employeeId = newEmpId, role = normalizedRole)
+            )
           }
         }
         val defaultWorkerPhotos =
@@ -108,28 +124,42 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     }
   }
 
-  suspend fun restoreSampleData() {
-    db.withTransaction {
-      workLogDao.clearAll()
-      paymentDao.clearAll()
-      rateChangeDao.clearAll()
-      workerDao.clearAll()
-      controllerDao.clearAll()
+  suspend fun restoreSampleData(): Result<Unit> {
+    return runCatching {
       val now = System.currentTimeMillis()
-      controllerDao.insertAll(SampleDataSeed.controllers(now))
-      workerDao.insertAll(SampleDataSeed.workers(now))
-      workLogDao.insertAll(SampleDataSeed.workLogs(now))
-      paymentDao.insertAll(SampleDataSeed.payments(now))
-      rateChangeDao.insertAll(SampleDataSeed.rateChanges(now))
+      val ctrls = SampleDataSeed.controllers(now)
+      val wrks = SampleDataSeed.workers(now)
+      val logs = SampleDataSeed.workLogs(now)
+      val pays = SampleDataSeed.payments(now)
+      val rates = SampleDataSeed.rateChanges(now)
+
+      db.withTransaction {
+        workLogDao.clearAll()
+        paymentDao.clearAll()
+        rateChangeDao.clearAll()
+        workerDao.clearAll()
+        controllerDao.clearAll()
+        controllerDao.insertAll(ctrls)
+        workerDao.insertAll(wrks)
+        workLogDao.insertAll(logs)
+        paymentDao.insertAll(pays)
+        rateChangeDao.insertAll(rates)
+      }
+      syncManager?.syncRestoreSampleData(ctrls, wrks, logs, pays, rates)?.getOrThrow()
+      Unit
     }
   }
 
-  suspend fun clearAllTransactionalData() {
-    db.withTransaction {
-      workLogDao.clearAll()
-      paymentDao.clearAll()
-      rateChangeDao.clearAll()
-      workerDao.clearAll()
+  suspend fun clearAllTransactionalData(): Result<Unit> {
+    return runCatching {
+      db.withTransaction {
+        workLogDao.clearAll()
+        paymentDao.clearAll()
+        rateChangeDao.clearAll()
+        workerDao.clearAll()
+      }
+      syncManager?.syncClearAllTransactionalData()?.getOrThrow()
+      Unit
     }
   }
 
@@ -169,9 +199,20 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     mobile: String,
     pin: String,
     employeeId: String = "",
+    role: String = ControllerRole.SITE_CONTROLLER,
     photoUri: String? = null,
+    actingController: ControllerEntity? = null,
   ): Result<Unit> {
     return runCatching {
+      if (actingController != null && !ControllerRole.canManageControllers(actingController.role)) {
+        error("Only Primary Admin can add authorized controllers")
+      }
+      val totalCount = controllerDao.count()
+      if (totalCount >= ControllerRole.MAX_AUTHORIZED_CONTROLLERS) {
+        error(
+          "Maximum ${ControllerRole.MAX_AUTHORIZED_CONTROLLERS} authorized controllers allowed • সর্বোচ্চ ৫ জন কন্ট্রোলার অনুমোদিত"
+        )
+      }
       val cleanMobile = mobile.trim()
       require(name.isNotBlank()) { "Controller name is required" }
       require(cleanMobile.length == 10 && cleanMobile.all { it.isDigit() }) {
@@ -186,16 +227,19 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
       if (controllerDao.getByEmployeeId(resolvedEmpId) != null) {
         error("Employee ID $resolvedEmpId is already assigned to another controller")
       }
-      controllerDao.insert(
+      val newController =
         ControllerEntity(
           id = UUID.randomUUID().toString(),
           name = name.trim(),
           mobile = cleanMobile,
           pin = pin.trim(),
           employeeId = resolvedEmpId,
+          role = ControllerRole.normalize(role),
           photoUri = photoUri ?: SampleDataSeed.PRESET_SUPERVISOR_1,
         )
-      )
+      controllerDao.insert(newController)
+      syncManager?.syncUpsertController(newController)?.getOrThrow()
+      Unit
     }
   }
 
@@ -205,9 +249,14 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     mobile: String,
     pin: String,
     employeeId: String = "",
+    role: String = ControllerRole.SITE_CONTROLLER,
     photoUri: String? = null,
+    actingController: ControllerEntity? = null,
   ): Result<Unit> {
     return runCatching {
+      if (actingController != null && !ControllerRole.canManageControllers(actingController.role)) {
+        error("Only Primary Admin can update controllers or roles")
+      }
       val cleanMobile = mobile.trim()
       require(name.isNotBlank()) { "Controller name is required" }
       require(cleanMobile.length == 10 && cleanMobile.all { it.isDigit() }) {
@@ -218,8 +267,16 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
       if (conflict != null && conflict.id != id) {
         error("Another controller already uses this mobile number")
       }
-      val existing =
-        controllerDao.getAllOnce().firstOrNull { it.id == id } ?: error("Controller not found")
+      val allControllers = controllerDao.getAllOnce()
+      val existing = allControllers.firstOrNull { it.id == id } ?: error("Controller not found")
+      val nextRole = ControllerRole.normalize(role)
+      if (
+        existing.role == ControllerRole.PRIMARY_ADMIN &&
+          nextRole != ControllerRole.PRIMARY_ADMIN &&
+          allControllers.count { it.role == ControllerRole.PRIMARY_ADMIN } <= 1
+      ) {
+        error("At least one Primary Admin must remain")
+      }
       val resolvedEmpId =
         employeeId.trim().uppercase().ifBlank {
           existing.employeeId.ifBlank { nextControllerEmployeeId() }
@@ -228,25 +285,43 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
       if (empConflict != null && empConflict.id != id) {
         error("Employee ID $resolvedEmpId is already assigned to another controller")
       }
-      controllerDao.update(
+      val updated =
         existing.copy(
           name = name.trim(),
           mobile = cleanMobile,
           pin = pin.trim(),
           employeeId = resolvedEmpId,
+          role = nextRole,
           photoUri = photoUri ?: existing.photoUri ?: SampleDataSeed.PRESET_SUPERVISOR_1,
         )
-      )
+      controllerDao.update(updated)
+      syncManager?.syncUpsertController(updated, previousMobile = existing.mobile)?.getOrThrow()
+      Unit
     }
   }
 
-  suspend fun removeController(id: String): Result<Unit> {
+  suspend fun removeController(
+    id: String,
+    actingController: ControllerEntity? = null,
+  ): Result<Unit> {
     return runCatching {
-      val total = controllerDao.count()
-      if (total <= 1) {
+      if (actingController != null && !ControllerRole.canManageControllers(actingController.role)) {
+        error("Only Primary Admin can remove controllers")
+      }
+      val all = controllerDao.getAllOnce()
+      if (all.size <= 1) {
         error("At least one controller must remain in the system")
       }
+      val target = all.firstOrNull { it.id == id } ?: error("Controller not found")
+      if (
+        target.role == ControllerRole.PRIMARY_ADMIN &&
+          all.count { it.role == ControllerRole.PRIMARY_ADMIN } <= 1
+      ) {
+        error("Cannot remove the only Primary Admin")
+      }
       controllerDao.deleteById(id)
+      syncManager?.syncDeleteController(target)?.getOrThrow()
+      Unit
     }
   }
 
@@ -260,6 +335,9 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     recordedBy: ControllerEntity,
   ): Result<Unit> {
     return runCatching {
+      if (!ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
       val cleanMobile = mobile.trim()
       require(name.isNotBlank()) { "Worker name is required" }
       require(role.isNotBlank()) { "Role / Trade is required" }
@@ -274,7 +352,7 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
       if (workerDao.getByEmployeeId(resolvedEmpId) != null) {
         error("Employee ID $resolvedEmpId is already assigned to another worker")
       }
-      workerDao.insert(
+      val newWorker =
         WorkerEntity(
           id = UUID.randomUUID().toString(),
           name = name.trim(),
@@ -285,7 +363,9 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
           employeeId = resolvedEmpId,
           photoUri = photoUri ?: SampleDataSeed.PRESET_ARTISAN_1,
         )
-      )
+      workerDao.insert(newWorker)
+      syncManager?.syncUpsertWorker(newWorker)?.getOrThrow()
+      Unit
     }
   }
 
@@ -300,6 +380,9 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     recordedBy: ControllerEntity,
   ): Result<Unit> {
     return runCatching {
+      if (!ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
       val cleanMobile = mobile.trim()
       require(name.isNotBlank()) { "Worker name is required" }
       require(role.isNotBlank()) { "Role / Trade is required" }
@@ -308,8 +391,13 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
       }
       require(newHourlyRate > 0.0) { "Hourly rate must be greater than ₹0" }
 
+      var previousMobile: String? = null
+      var updatedWorker: WorkerEntity? = null
+      var createdRateChange: RateChangeEntity? = null
+
       db.withTransaction {
         val existing = workerDao.getById(workerId) ?: error("Worker not found")
+        previousMobile = existing.mobile
         val conflict = workerDao.getByMobile(cleanMobile)
         if (conflict != null && conflict.id != workerId) {
           error("Another worker already uses this mobile number")
@@ -323,7 +411,7 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
           error("Employee ID $resolvedEmpId is already assigned to another worker")
         }
         val oldRate = existing.hourlyRate
-        workerDao.update(
+        val updated =
           existing.copy(
             name = name.trim(),
             role = role.trim(),
@@ -333,9 +421,10 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
             employeeId = resolvedEmpId,
             photoUri = photoUri ?: existing.photoUri ?: SampleDataSeed.PRESET_ARTISAN_1,
           )
-        )
+        workerDao.update(updated)
+        updatedWorker = updated
         if (oldRate != newHourlyRate) {
-          rateChangeDao.insert(
+          val rc =
             RateChangeEntity(
               id = UUID.randomUUID().toString(),
               workerId = workerId,
@@ -345,9 +434,13 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
               recordedById = recordedBy.id,
               recordedByName = recordedBy.name,
             )
-          )
+          rateChangeDao.insert(rc)
+          createdRateChange = rc
         }
       }
+      updatedWorker?.let { syncManager?.syncUpsertWorker(it, previousMobile = previousMobile)?.getOrThrow() }
+      createdRateChange?.let { syncManager?.syncUpsertRateChange(it)?.getOrThrow() }
+      Unit
     }
   }
 
@@ -355,36 +448,60 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     return runCatching {
       val existing = workerDao.getById(workerId) ?: error("Worker not found")
       workerDao.update(existing.copy(photoUri = photoUri))
+      syncManager?.syncWorkerSelfPhoto(workerId, photoUri)?.getOrThrow()
+      Unit
     }
   }
 
-  suspend fun deleteWorker(workerId: String): Result<Unit> {
+  suspend fun deleteWorker(
+    workerId: String,
+    recordedBy: ControllerEntity? = null,
+  ): Result<Unit> {
     return runCatching {
+      if (recordedBy != null && !ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
+      var removedWorker: WorkerEntity? = null
       db.withTransaction {
+        removedWorker = workerDao.getById(workerId)
         workLogDao.deleteByWorker(workerId)
         paymentDao.deleteByWorker(workerId)
         rateChangeDao.deleteByWorker(workerId)
         workerDao.deleteById(workerId)
       }
+      removedWorker?.let { syncManager?.syncDeleteWorker(it)?.getOrThrow() }
+      Unit
     }
   }
 
-  suspend fun checkInWorker(workerId: String, recordedBy: ControllerEntity): Result<Unit> {
+  suspend fun checkInWorker(
+    workerId: String,
+    recordedBy: ControllerEntity,
+    locationLabel: String = "",
+  ): Result<Unit> {
     return runCatching {
+      if (!ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
+      var updatedWorker: WorkerEntity? = null
       db.withTransaction {
         val worker = workerDao.getById(workerId) ?: error("Worker not found")
         if (worker.isCheckedIn) error("Worker is already checked in")
-        workerDao.update(
+        val updated =
           worker.copy(
             isCheckedIn = true,
             activeStartTime = System.currentTimeMillis(),
             activeRateApplied = worker.hourlyRate,
             activeRecordedById = recordedBy.id,
             activeRecordedByName = recordedBy.name,
+            activeCheckInLocation = locationLabel.trim(),
             lastUpdatedBy = recordedBy.name,
           )
-        )
+        workerDao.update(updated)
+        updatedWorker = updated
       }
+      updatedWorker?.let { syncManager?.syncUpsertWorker(it)?.getOrThrow() }
+      Unit
     }
   }
 
@@ -392,9 +509,14 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     workerId: String,
     recordedBy: ControllerEntity,
     note: String = "",
+    locationLabel: String = "",
   ): Result<WorkLogEntity> {
     return runCatching {
+      if (!ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
       var createdLog: WorkLogEntity? = null
+      var updatedWorker: WorkerEntity? = null
       db.withTransaction {
         val worker = workerDao.getById(workerId) ?: error("Worker not found")
         if (!worker.isCheckedIn || worker.activeStartTime == null) {
@@ -419,21 +541,27 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
             earnedAmount = earnedAmount,
             recordedById = recordedBy.id,
             recordedByName = recordedBy.name,
+            checkInLocation = worker.activeCheckInLocation,
+            checkOutLocation = locationLabel.trim(),
             note = note.trim(),
           )
         workLogDao.insert(log)
-        workerDao.update(
+        val updated =
           worker.copy(
             isCheckedIn = false,
             activeStartTime = null,
             activeRateApplied = null,
             activeRecordedById = null,
             activeRecordedByName = null,
+            activeCheckInLocation = "",
             lastUpdatedBy = recordedBy.name,
           )
-        )
+        workerDao.update(updated)
+        updatedWorker = updated
         createdLog = log
       }
+      createdLog?.let { syncManager?.syncUpsertWorkLog(it)?.getOrThrow() }
+      updatedWorker?.let { syncManager?.syncUpsertWorker(it)?.getOrThrow() }
       createdLog!!
     }
   }
@@ -447,10 +575,15 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
     recordedBy: ControllerEntity,
   ): Result<Unit> {
     return runCatching {
+      if (!ControllerRole.canWriteLedger(recordedBy.role)) {
+        error("Auditor role is read-only • আপনার রোল শুধুমাত্র দেখার জন্য")
+      }
       require(amount > 0.0) { "Payment amount must be greater than ₹0" }
+      var createdPayment: PaymentEntity? = null
+      var updatedWorker: WorkerEntity? = null
       db.withTransaction {
         val worker = workerDao.getById(workerId) ?: error("Worker not found")
-        paymentDao.insert(
+        val payment =
           PaymentEntity(
             id = UUID.randomUUID().toString(),
             workerId = worker.id,
@@ -462,9 +595,15 @@ class KajHisabRepository(private val db: KajHisabDatabase) {
             recordedById = recordedBy.id,
             recordedByName = recordedBy.name,
           )
-        )
-        workerDao.update(worker.copy(lastUpdatedBy = recordedBy.name))
+        paymentDao.insert(payment)
+        val updated = worker.copy(lastUpdatedBy = recordedBy.name)
+        workerDao.update(updated)
+        createdPayment = payment
+        updatedWorker = updated
       }
+      createdPayment?.let { syncManager?.syncUpsertPayment(it)?.getOrThrow() }
+      updatedWorker?.let { syncManager?.syncUpsertWorker(it)?.getOrThrow() }
+      Unit
     }
   }
 }

@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -26,13 +31,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +49,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,6 +80,7 @@ import com.example.domain.WageCalculator
 import com.example.ui.WorkerPassbookUiState
 import com.example.ui.components.AvatarPhoto
 import com.example.ui.components.BalanceBadge
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.LiveStopwatchBanner
 import com.example.ui.components.RateBreakdownSection
 import com.example.ui.components.WorkingStatusBadge
@@ -100,6 +111,10 @@ fun WorkerPassbookScreen(
   val context = LocalContext.current
   var selectedTab by remember { mutableStateOf(PassbookSectionTab.WORK_LOGS) }
   var showLogoutConfirm by remember { mutableStateOf(false) }
+  var showPhotoSourceDialog by remember { mutableStateOf(false) }
+  var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  var photoErrorMessage by remember { mutableStateOf<String?>(null) }
 
   BackHandler { showLogoutConfirm = true }
 
@@ -111,12 +126,90 @@ fun WorkerPassbookScreen(
       contract = ActivityResultContracts.PickVisualMedia(),
       onResult = { uri ->
         if (uri != null) {
-          PhotoUtils.copyPickedImageToInternalStorage(context, uri)?.let { savedUri ->
-            onUpdateOwnPhoto(worker.id, savedUri)
+          photoErrorMessage = null
+          pendingCropUri = uri
+        }
+      },
+    )
+
+  val galleryIntentLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult(),
+      onResult = { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+          result.data?.data?.let { uri ->
+            photoErrorMessage = null
+            pendingCropUri = uri
           }
         }
       },
     )
+
+  val takePictureLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.TakePicture(),
+      onResult = { success ->
+        val captured = pendingCameraUri
+        pendingCameraUri = null
+        if (success && captured != null) {
+          photoErrorMessage = null
+          pendingCropUri = captured
+        }
+      },
+    )
+
+  fun launchCameraCapture() {
+    val uri = PhotoUtils.createTempCameraImageUri(context)
+    if (uri != null) {
+      pendingCameraUri = uri
+      runCatching { takePictureLauncher.launch(uri) }
+        .onFailure {
+          pendingCameraUri = null
+          photoErrorMessage = "Camera app not available on this device"
+        }
+    } else {
+      photoErrorMessage = "Could not prepare camera file"
+    }
+  }
+
+  val cameraPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        photoErrorMessage = null
+        launchCameraCapture()
+      } else {
+        photoErrorMessage = "Camera permission denied • ক্যামেরা পারমিশন দিন"
+        showPhotoSourceDialog = true
+      }
+    }
+
+  fun launchGalleryPicker() {
+    if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)) {
+      photoPickerLauncher.launch(
+        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+      )
+    } else {
+      val pickIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+      if (pickIntent.resolveActivity(context.packageManager) != null) {
+        galleryIntentLauncher.launch(pickIntent)
+      } else {
+        photoPickerLauncher.launch(
+          PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+      }
+    }
+  }
+
+  pendingCropUri?.let { sourceUri ->
+    ImageCropDialog(
+      sourceUri = sourceUri,
+      onDismiss = { pendingCropUri = null },
+      onCropped = { savedUri ->
+        pendingCropUri = null
+        onUpdateOwnPhoto(worker.id, savedUri)
+      },
+    )
+  }
 
   Scaffold(
     topBar = {
@@ -129,9 +222,17 @@ fun WorkerPassbookScreen(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Private Worker Ledger • শুধুমাত্র আপনার হিসাব",
+              text =
+                if (state.isCloudSynced) {
+                  "Cloud Sync Live • রিয়েল-টাইম পাসবুক"
+                } else {
+                  "Private Worker Ledger • শুধুমাত্র আপনার হিসাব"
+                },
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color =
+                if (state.isCloudSynced) LiveGreen
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              fontWeight = if (state.isCloudSynced) FontWeight.SemiBold else FontWeight.Normal,
             )
           }
         },
@@ -193,9 +294,8 @@ fun WorkerPassbookScreen(
                         Modifier.size(56.dp)
                           .clip(CircleShape)
                           .clickable {
-                            photoPickerLauncher.launch(
-                              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            photoErrorMessage = null
+                            showPhotoSourceDialog = true
                           }
                           .testTag("worker_passbook_avatar_picker")
                     ) {
@@ -285,6 +385,7 @@ fun WorkerPassbookScreen(
                     rateApplied = worker.activeRateApplied ?: worker.hourlyRate,
                     nowMillis = nowMillis,
                     recordedByName = worker.activeRecordedByName,
+                    checkInLocation = worker.activeCheckInLocation,
                   )
                 }
               }
@@ -423,6 +524,74 @@ fun WorkerPassbookScreen(
     }
   }
 
+  if (showPhotoSourceDialog) {
+    val isCustomPhoto =
+      !worker.photoUri.isNullOrBlank() &&
+        PhotoUtils.resolvePresetDrawable(worker.photoUri, fallbackIsController = false) == null
+
+    AlertDialog(
+      onDismissRequest = { showPhotoSourceDialog = false },
+      title = { Text("Update Profile Photo • ফটো আপডেট", fontWeight = FontWeight.Bold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Button(
+            onClick = {
+              showPhotoSourceDialog = false
+              if (PhotoUtils.hasCameraPermission(context)) {
+                launchCameraCapture()
+              } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+              }
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("passbook_take_photo_btn"),
+          ) {
+            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Take Photo (Camera) • ক্যামেরা")
+          }
+          OutlinedButton(
+            onClick = {
+              showPhotoSourceDialog = false
+              launchGalleryPicker()
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("passbook_gallery_photo_btn"),
+          ) {
+            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Choose from Gallery • গ্যালারি")
+          }
+          if (isCustomPhoto) {
+            OutlinedButton(
+              onClick = {
+                showPhotoSourceDialog = false
+                worker.photoUri?.let { pendingCropUri = Uri.parse(it) }
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+              Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Crop Current Photo • ক্রপ করুন")
+            }
+          }
+          photoErrorMessage?.let { msg ->
+            Text(
+              text = msg,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(onClick = { showPhotoSourceDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
   if (showLogoutConfirm) {
     AlertDialog(
       onDismissRequest = { showLogoutConfirm = false },
@@ -532,6 +701,31 @@ private fun PassbookWorkLogRow(log: WorkLogEntity) {
         fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurface,
       )
+      if (log.checkInLocation.isNotBlank() || log.checkOutLocation.isNotBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            Icons.Rounded.LocationOn,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(14.dp),
+          )
+          val locText =
+            when {
+              log.checkInLocation.isNotBlank() && log.checkOutLocation.isNotBlank() ->
+                "In: ${log.checkInLocation} • Out: ${log.checkOutLocation}"
+              log.checkInLocation.isNotBlank() -> "Check-In: ${log.checkInLocation}"
+              else -> "Check-Out: ${log.checkOutLocation}"
+            }
+          Text(
+            text = locText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
       if (log.note.isNotBlank()) {
         Text(
           text = log.note,

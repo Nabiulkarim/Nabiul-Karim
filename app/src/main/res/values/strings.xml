@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">KajHisab</string>
+    <string name="otp_channel_name">OTP Verification Messages</string>
+    <string name="otp_channel_desc">System message alerts for worker login 6-digit OTPs</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -29,6 +31,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -44,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,12 +64,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.local.ControllerEntity
+import com.example.data.local.ControllerRole
 import com.example.data.local.SampleDataSeed
 import com.example.data.local.WorkerEntity
 import com.example.ui.components.AvatarPhoto
 import com.example.ui.components.AvatarPickerSection
 import com.example.ui.theme.KajMonoFont
 import com.example.util.Formatters
+import java.util.Calendar
+import java.util.TimeZone
 
 @Composable
 fun AddEditWorkerDialog(
@@ -324,7 +332,9 @@ fun RecordPaymentDialog(
   var workerDropdownExpanded by remember { mutableStateOf(false) }
   var amountText by remember { mutableStateOf("") }
   var selectedMode by remember { mutableStateOf("Cash") }
-  var selectedDateOffsetDays by remember { mutableLongStateOf(0L) } // 0 = Today, 1 = Yesterday
+  var selectedDateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var dateChoiceTag by remember { mutableStateOf("TODAY") } // "TODAY", "YESTERDAY", "CUSTOM"
+  var showDatePicker by remember { mutableStateOf(false) }
   var note by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -444,17 +454,77 @@ fun RecordPaymentDialog(
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.SemiBold,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           FilterChip(
-            selected = selectedDateOffsetDays == 0L,
-            onClick = { selectedDateOffsetDays = 0L },
+            selected = dateChoiceTag == "TODAY",
+            onClick = {
+              dateChoiceTag = "TODAY"
+              selectedDateMillis = System.currentTimeMillis()
+            },
             label = { Text("Today • আজ") },
+            modifier = Modifier.testTag("payment_date_today"),
           )
           FilterChip(
-            selected = selectedDateOffsetDays == 1L,
-            onClick = { selectedDateOffsetDays = 1L },
+            selected = dateChoiceTag == "YESTERDAY",
+            onClick = {
+              dateChoiceTag = "YESTERDAY"
+              selectedDateMillis = System.currentTimeMillis() - 24L * 3600_000L
+            },
             label = { Text("Yesterday • গতকাল") },
+            modifier = Modifier.testTag("payment_date_yesterday"),
           )
+          FilterChip(
+            selected = dateChoiceTag == "CUSTOM",
+            onClick = { showDatePicker = true },
+            leadingIcon = {
+              Icon(
+                Icons.Rounded.CalendarMonth,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            label = { Text("Pick Date • ক্যালেন্ডার") },
+            modifier = Modifier.testTag("payment_date_pick_chip"),
+          )
+        }
+
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+          modifier =
+            Modifier.fillMaxWidth()
+              .clickable { showDatePicker = true }
+              .testTag("payment_selected_date_row"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                Icons.Rounded.CalendarMonth,
+                contentDescription = "Change payment date",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = "Selected: ${Formatters.formatDate(selectedDateMillis)}",
+                fontFamily = KajMonoFont,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            Text(
+              text = "Change",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
         }
 
         OutlinedTextField(
@@ -478,10 +548,7 @@ fun RecordPaymentDialog(
           when {
             target == null -> errorText = "Please select a worker"
             amt == null || amt <= 0.0 -> errorText = "Enter a valid amount greater than ₹0"
-            else -> {
-              val dateMillis = System.currentTimeMillis() - selectedDateOffsetDays * 24L * 3600_000L
-              onSave(target.id, amt, selectedMode, dateMillis, note)
-            }
+            else -> onSave(target.id, amt, selectedMode, selectedDateMillis, note)
           }
         },
         modifier = Modifier.testTag("payment_save_button"),
@@ -493,15 +560,72 @@ fun RecordPaymentDialog(
       TextButton(onClick = onDismiss) { Text("Cancel") }
     },
   )
+
+  if (showDatePicker) {
+    val initialUtcMillis =
+      remember(selectedDateMillis) {
+        val localCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+          clear()
+          set(
+            localCal.get(Calendar.YEAR),
+            localCal.get(Calendar.MONTH),
+            localCal.get(Calendar.DAY_OF_MONTH),
+          )
+        }.timeInMillis
+      }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+
+    DatePickerDialog(
+      onDismissRequest = { showDatePicker = false },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            datePickerState.selectedDateMillis?.let { utcMillis ->
+              val utcCal =
+                Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+              val localCal =
+                Calendar.getInstance().apply {
+                  timeInMillis = selectedDateMillis
+                  set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                  set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                  set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                }
+              selectedDateMillis = localCal.timeInMillis
+              dateChoiceTag = "CUSTOM"
+            }
+            showDatePicker = false
+          },
+          modifier = Modifier.testTag("payment_date_picker_confirm"),
+        ) {
+          Text("OK • ঠিক আছে")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+      },
+    ) {
+      DatePicker(state = datePickerState)
+    }
+  }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ManageControllersDialog(
   controllers: List<ControllerEntity>,
   activeControllerId: String,
+  canManageControllers: Boolean,
   onDismiss: () -> Unit,
   onAddController:
-    (name: String, mobile: String, pin: String, employeeId: String, photoUri: String?) -> Unit,
+    (
+      name: String,
+      mobile: String,
+      pin: String,
+      employeeId: String,
+      role: String,
+      photoUri: String?,
+    ) -> Unit,
   onUpdateController:
     (
       id: String,
@@ -509,6 +633,7 @@ fun ManageControllersDialog(
       mobile: String,
       pin: String,
       employeeId: String,
+      role: String,
       photoUri: String?,
     ) -> Unit,
   onRemoveController: (id: String) -> Unit,
@@ -531,8 +656,11 @@ fun ManageControllersDialog(
   var name by remember { mutableStateOf("") }
   var mobile by remember { mutableStateOf("") }
   var pin by remember { mutableStateOf("") }
+  var role by remember { mutableStateOf(ControllerRole.SITE_CONTROLLER) }
   var photoUri by remember { mutableStateOf<String?>(SampleDataSeed.PRESET_SUPERVISOR_1) }
   var formError by remember { mutableStateOf<String?>(null) }
+
+  val canAddMore = controllers.size < ControllerRole.MAX_AUTHORIZED_CONTROLLERS
 
   Dialog(onDismissRequest = onDismiss) {
     Surface(
@@ -552,38 +680,62 @@ fun ManageControllersDialog(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Manage Controllers (${controllers.size})",
+              text =
+                "Authorized Controllers (${controllers.size}/${ControllerRole.MAX_AUTHORIZED_CONTROLLERS})",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Unlimited controllers • অসীম কন্ট্রোলার যোগ করুন",
+              text =
+                if (canManageControllers) {
+                  "Max 5 controllers with role-based access • সর্বোচ্চ ৫ জন কন্ট্রোলার"
+                } else {
+                  "Only Primary Admin can add, edit, or change roles"
+                },
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          if (!showAddForm && editingController == null) {
+          if (canManageControllers && !showAddForm && editingController == null) {
             Button(
               onClick = {
                 employeeId = suggestedControllerId
                 name = ""
                 mobile = ""
                 pin = ""
+                role = ControllerRole.SITE_CONTROLLER
                 photoUri = SampleDataSeed.PRESET_SUPERVISOR_1
                 formError = null
                 showAddForm = true
               },
+              enabled = canAddMore,
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier.testTag("add_controller_open_button"),
             ) {
               Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(4.dp))
-              Text("Add", fontSize = 13.sp)
+              Text(if (canAddMore) "Add" else "5/5", fontSize = 13.sp)
             }
           }
         }
 
-        if (showAddForm || editingController != null) {
+        if (canManageControllers && !canAddMore && !showAddForm && editingController == null) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text =
+                "Maximum 5 authorized controllers active. Edit or remove an existing controller to add a new one.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
+
+        if (canManageControllers && (showAddForm || editingController != null)) {
           Card(
             colors =
               CardDefaults.cardColors(
@@ -594,7 +746,7 @@ fun ManageControllersDialog(
             Column(
               modifier =
                 Modifier.fillMaxWidth()
-                  .heightIn(max = 390.dp)
+                  .heightIn(max = 420.dp)
                   .verticalScroll(rememberScrollState())
                   .padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -611,6 +763,28 @@ fun ManageControllersDialog(
                 isController = true,
                 onPhotoSelected = { photoUri = it },
               )
+              Text(
+                text = "Access Role • অনুমোদিত ভূমিকা",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                listOf(
+                  ControllerRole.PRIMARY_ADMIN,
+                  ControllerRole.SITE_CONTROLLER,
+                  ControllerRole.VIEWER_AUDITOR,
+                ).forEach { roleOption ->
+                  FilterChip(
+                    selected = role == roleOption,
+                    onClick = { role = roleOption },
+                    label = { Text(ControllerRole.shortBadge(roleOption), fontSize = 12.sp) },
+                    modifier = Modifier.testTag("controller_role_${roleOption.lowercase()}"),
+                  )
+                }
+              }
               OutlinedTextField(
                 value = employeeId,
                 onValueChange = { input ->
@@ -652,7 +826,7 @@ fun ManageControllersDialog(
                   pin = it.filter { ch -> ch.isDigit() }.take(4)
                   formError = null
                 },
-                label = { Text("4-Digit PIN • ৪ সংখ্যার পিন") },
+                label = { Text("4-Digit PIN (Local Fallback) • ৪ সংখ্যার পিন") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth().testTag("controller_form_pin"),
@@ -682,9 +856,17 @@ fun ManageControllersDialog(
                       else -> {
                         val edit = editingController
                         if (edit == null) {
-                          onAddController(name, mobile, pin, employeeId.trim(), photoUri)
+                          onAddController(name, mobile, pin, employeeId.trim(), role, photoUri)
                         } else {
-                          onUpdateController(edit.id, name, mobile, pin, employeeId.trim(), photoUri)
+                          onUpdateController(
+                            edit.id,
+                            name,
+                            mobile,
+                            pin,
+                            employeeId.trim(),
+                            role,
+                            photoUri,
+                          )
                         }
                         showAddForm = false
                         editingController = null
@@ -726,19 +908,46 @@ fun ManageControllersDialog(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(
                   modifier = Modifier.weight(1f),
-                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                  if (ctrl.employeeId.isNotBlank()) {
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    if (ctrl.employeeId.isNotBlank()) {
+                      Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(6.dp),
+                      ) {
+                        Text(
+                          text = ctrl.employeeId,
+                          fontFamily = KajMonoFont,
+                          fontSize = 10.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
                     Surface(
-                      color = MaterialTheme.colorScheme.primaryContainer,
+                      color =
+                        if (ControllerRole.normalize(ctrl.role) == ControllerRole.PRIMARY_ADMIN) {
+                          MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                          MaterialTheme.colorScheme.secondaryContainer
+                        },
                       shape = RoundedCornerShape(6.dp),
                     ) {
                       Text(
-                        text = ctrl.employeeId,
-                        fontFamily = KajMonoFont,
+                        text = ControllerRole.shortBadge(ctrl.role),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color =
+                          if (ControllerRole.normalize(ctrl.role) == ControllerRole.PRIMARY_ADMIN) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                          } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                          },
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                       )
                     }
@@ -755,32 +964,35 @@ fun ManageControllersDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
-                Row {
-                  IconButton(
-                    onClick = {
-                      editingController = ctrl
-                      showAddForm = false
-                      employeeId = ctrl.employeeId.ifBlank { suggestedControllerId }
-                      name = ctrl.name
-                      mobile = ctrl.mobile
-                      pin = ctrl.pin
-                      photoUri = ctrl.photoUri ?: SampleDataSeed.PRESET_SUPERVISOR_1
-                      formError = null
-                    },
-                    modifier = Modifier.size(48.dp),
-                  ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit controller")
-                  }
-                  if (!isSelf && controllers.size > 1) {
+                if (canManageControllers) {
+                  Row {
                     IconButton(
-                      onClick = { onRemoveController(ctrl.id) },
+                      onClick = {
+                        editingController = ctrl
+                        showAddForm = false
+                        employeeId = ctrl.employeeId.ifBlank { suggestedControllerId }
+                        name = ctrl.name
+                        mobile = ctrl.mobile
+                        pin = ctrl.pin
+                        role = ControllerRole.normalize(ctrl.role)
+                        photoUri = ctrl.photoUri ?: SampleDataSeed.PRESET_SUPERVISOR_1
+                        formError = null
+                      },
                       modifier = Modifier.size(48.dp),
                     ) {
-                      Icon(
-                        Icons.Rounded.Delete,
-                        contentDescription = "Remove controller",
-                        tint = MaterialTheme.colorScheme.error,
-                      )
+                      Icon(Icons.Rounded.Edit, contentDescription = "Edit controller")
+                    }
+                    if (!isSelf && controllers.size > 1) {
+                      IconButton(
+                        onClick = { onRemoveController(ctrl.id) },
+                        modifier = Modifier.size(48.dp),
+                      ) {
+                        Icon(
+                          Icons.Rounded.Delete,
+                          contentDescription = "Remove controller",
+                          tint = MaterialTheme.colorScheme.error,
+                        )
+                      }
                     }
                   }
                 }

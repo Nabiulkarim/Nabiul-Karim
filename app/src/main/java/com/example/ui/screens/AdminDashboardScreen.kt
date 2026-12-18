@@ -26,19 +26,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SupervisorAccount
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +84,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.ControllerRole
 import com.example.data.local.PaymentEntity
 import com.example.data.local.WorkLogEntity
 import com.example.data.local.WorkerEntity
@@ -94,6 +102,7 @@ import com.example.ui.theme.KajMonoFont
 import com.example.ui.theme.LiveGreen
 import com.example.ui.theme.SaffronAmber
 import com.example.util.Formatters
+import com.example.util.LocationUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,7 +139,14 @@ fun AdminDashboardScreen(
   onCheckOutWorker: (id: String, note: String) -> Unit,
   onRecordPayment: (workerId: String, amount: Double, mode: String, dateMillis: Long, note: String) -> Unit,
   onAddController:
-    (name: String, mobile: String, pin: String, employeeId: String, photoUri: String?) -> Unit,
+    (
+      name: String,
+      mobile: String,
+      pin: String,
+      employeeId: String,
+      role: String,
+      photoUri: String?,
+    ) -> Unit,
   onUpdateController:
     (
       id: String,
@@ -138,6 +154,7 @@ fun AdminDashboardScreen(
       mobile: String,
       pin: String,
       employeeId: String,
+      role: String,
       photoUri: String?,
     ) -> Unit,
   onRemoveController: (id: String) -> Unit,
@@ -147,8 +164,22 @@ fun AdminDashboardScreen(
   onBuildPaymentsCsv: () -> String,
   onNotify: (String) -> Unit,
   onLogout: () -> Unit,
+  onViewPublicBoard: () -> Unit = {},
+  onUpgradeToOtpSync: () -> Unit = {},
+  onUpdateRemoteSiteConfig:
+    (
+      siteTitle: String,
+      siteSubtitle: String,
+      noticeText: String,
+      latestVersionCode: Int,
+      updateUrl: String,
+      updateMessage: String,
+    ) -> Unit =
+    { _, _, _, _, _, _ -> },
 ) {
   val context = LocalContext.current
+  val canWriteLedger = ControllerRole.canWriteLedger(state.activeController.role)
+  val canManageControllers = ControllerRole.canManageControllers(state.activeController.role)
 
   var showAddWorkerDialog by remember { mutableStateOf(false) }
   var editingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
@@ -157,10 +188,32 @@ fun AdminDashboardScreen(
   var showGlobalPaymentDialog by remember { mutableStateOf(false) }
   var deleteConfirmWorker by remember { mutableStateOf<WorkerEntity?>(null) }
   var showManageControllers by remember { mutableStateOf(false) }
+  var showRemoteConfigDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
   var showLogoutConfirm by remember { mutableStateOf(false) }
 
   var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+  var hasLocationPermission by remember {
+    mutableStateOf(LocationUtils.hasLocationPermission(context))
+  }
+  var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+  val locationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+      hasLocationPermission = LocationUtils.hasLocationPermission(context)
+      pendingLocationAction?.invoke()
+      pendingLocationAction = null
+    }
+
+  fun runWithLocationCheck(action: () -> Unit) {
+    if (!LocationUtils.hasLocationPermission(context)) {
+      pendingLocationAction = action
+      locationPermissionLauncher.launch(LocationUtils.FOREGROUND_LOCATION_PERMISSIONS)
+    } else {
+      hasLocationPermission = true
+      action()
+    }
+  }
 
   val csvCreateLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -218,6 +271,15 @@ fun AdminDashboardScreen(
           },
           actions = {
             IconButton(
+              onClick = onViewPublicBoard,
+              modifier = Modifier.testTag("admin_view_public_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Visibility,
+                contentDescription = "View Public Board",
+              )
+            }
+            IconButton(
               onClick = { showManageControllers = true },
               modifier = Modifier.testTag("manage_controllers_button"),
             ) {
@@ -226,14 +288,25 @@ fun AdminDashboardScreen(
                 contentDescription = "Manage Controllers",
               )
             }
-            IconButton(
-              onClick = { showResetDialog = true },
-              modifier = Modifier.testTag("reset_clear_data_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.RestartAlt,
-                contentDescription = "Reset or Clear Data",
-              )
+            if (canManageControllers) {
+              IconButton(
+                onClick = { showRemoteConfigDialog = true },
+                modifier = Modifier.testTag("admin_remote_config_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Campaign,
+                  contentDescription = "Live Notice & Remote Config",
+                )
+              }
+              IconButton(
+                onClick = { showResetDialog = true },
+                modifier = Modifier.testTag("reset_clear_data_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.RestartAlt,
+                  contentDescription = "Reset or Clear Data",
+                )
+              }
             }
             IconButton(
               onClick = { showLogoutConfirm = true },
@@ -279,24 +352,26 @@ fun AdminDashboardScreen(
         }
       },
       floatingActionButton = {
-        when (state.currentTab) {
-          AdminTab.WORKERS ->
-            ExtendedFloatingActionButton(
-              onClick = { showAddWorkerDialog = true },
-              icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-              text = { Text("Add Worker • কর্মী যোগ") },
-              modifier = Modifier.testTag("fab_add_worker"),
-            )
-          AdminTab.PAYMENTS ->
-            if (state.allWorkers.isNotEmpty()) {
+        if (canWriteLedger) {
+          when (state.currentTab) {
+            AdminTab.WORKERS ->
               ExtendedFloatingActionButton(
-                onClick = { showGlobalPaymentDialog = true },
-                icon = { Icon(Icons.Rounded.Payments, contentDescription = null) },
-                text = { Text("Record Payment • পেমেন্ট") },
-                modifier = Modifier.testTag("fab_add_payment"),
+                onClick = { showAddWorkerDialog = true },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Add Worker • কর্মী যোগ") },
+                modifier = Modifier.testTag("fab_add_worker"),
               )
-            }
-          AdminTab.WORK_LOGS -> Unit
+            AdminTab.PAYMENTS ->
+              if (state.allWorkers.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                  onClick = { showGlobalPaymentDialog = true },
+                  icon = { Icon(Icons.Rounded.Payments, contentDescription = null) },
+                  text = { Text("Record Payment • পেমেন্ট") },
+                  modifier = Modifier.testTag("fab_add_payment"),
+                )
+              }
+            AdminTab.WORK_LOGS -> Unit
+          }
         }
       },
     ) { innerPadding ->
@@ -339,6 +414,27 @@ fun AdminDashboardScreen(
                 workingNowCount = state.workingNowCount,
                 totalDueAmount = state.totalDueAmount,
                 totalPaidAmount = state.totalPaidAmount,
+              )
+            }
+
+            // Role & Cloud Sync Status Strip
+            item {
+              RoleAndSyncBanner(
+                role = state.activeController.role,
+                isFirebaseConfigured = state.isFirebaseConfigured,
+                isCloudSynced = state.isCloudSynced,
+                onUpgradeToOtpSync = onUpgradeToOtpSync,
+              )
+            }
+
+            // Location Permission Status Strip
+            item {
+              LocationStatusBanner(
+                hasPermission = hasLocationPermission,
+                isGpsEnabled = LocationUtils.isLocationEnabled(context),
+                onRequestPermission = {
+                  locationPermissionLauncher.launch(LocationUtils.FOREGROUND_LOCATION_PERMISSIONS)
+                },
               )
             }
 
@@ -390,8 +486,9 @@ fun AdminDashboardScreen(
                     AdminWorkerLedgerCard(
                       summary = summary,
                       nowMillis = nowMillis,
-                      onCheckIn = { onCheckInWorker(summary.worker.id) },
-                      onCheckOut = { checkOutTarget = summary.worker },
+                      canWriteLedger = canWriteLedger,
+                      onCheckIn = { runWithLocationCheck { onCheckInWorker(summary.worker.id) } },
+                      onCheckOut = { runWithLocationCheck { checkOutTarget = summary.worker } },
                       onPay = { paymentTargetWorker = summary.worker },
                       onEdit = { editingWorker = summary.worker },
                       onDelete = { deleteConfirmWorker = summary.worker },
@@ -612,10 +709,23 @@ fun AdminDashboardScreen(
     ManageControllersDialog(
       controllers = state.controllers,
       activeControllerId = state.activeController.id,
+      canManageControllers = canManageControllers,
       onDismiss = { showManageControllers = false },
       onAddController = onAddController,
       onUpdateController = onUpdateController,
       onRemoveController = onRemoveController,
+    )
+  }
+
+  if (showRemoteConfigDialog) {
+    RemoteSiteConfigDialog(
+      initialConfig = state.remoteConfig,
+      isCloudSynced = state.isCloudSynced,
+      onDismiss = { showRemoteConfigDialog = false },
+      onSave = { title, subtitle, notice, ver, url, msg ->
+        onUpdateRemoteSiteConfig(title, subtitle, notice, ver, url, msg)
+        showRemoteConfigDialog = false
+      },
     )
   }
 
@@ -742,6 +852,7 @@ private fun AdminSearchField(
 private fun AdminWorkerLedgerCard(
   summary: WorkerLedgerSummary,
   nowMillis: Long,
+  canWriteLedger: Boolean,
   onCheckIn: () -> Unit,
   onCheckOut: () -> Unit,
   onPay: () -> Unit,
@@ -816,6 +927,7 @@ private fun AdminWorkerLedgerCard(
           rateApplied = worker.activeRateApplied ?: worker.hourlyRate,
           nowMillis = nowMillis,
           recordedByName = worker.activeRecordedByName,
+          checkInLocation = worker.activeCheckInLocation,
         )
       }
 
@@ -844,62 +956,78 @@ private fun AdminWorkerLedgerCard(
         }
       }
 
-      // Action Buttons Row
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        if (!worker.isCheckedIn) {
-          Button(
-            onClick = onCheckIn,
-            shape = RoundedCornerShape(12.dp),
-            modifier =
-              Modifier.weight(1f).height(48.dp).testTag("checkin_button_${worker.mobile}"),
-          ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Check In • শুরু", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      // Action Buttons Row (RBAC gated)
+      if (canWriteLedger) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (!worker.isCheckedIn) {
+            Button(
+              onClick = onCheckIn,
+              shape = RoundedCornerShape(12.dp),
+              modifier =
+                Modifier.weight(1f).height(48.dp).testTag("checkin_button_${worker.mobile}"),
+            ) {
+              Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Check In • শুরু", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+          } else {
+            Button(
+              onClick = onCheckOut,
+              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+              shape = RoundedCornerShape(12.dp),
+              modifier =
+                Modifier.weight(1f).height(48.dp).testTag("checkout_button_${worker.mobile}"),
+            ) {
+              Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Check Out • শেষ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
           }
-        } else {
-          Button(
-            onClick = onCheckOut,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+
+          OutlinedButton(
+            onClick = onPay,
             shape = RoundedCornerShape(12.dp),
-            modifier =
-              Modifier.weight(1f).height(48.dp).testTag("checkout_button_${worker.mobile}"),
+            modifier = Modifier.height(48.dp).testTag("pay_button_${worker.mobile}"),
           ) {
-            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Check Out • শেষ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Pay", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+          }
+
+          IconButton(
+            onClick = onEdit,
+            modifier = Modifier.size(48.dp).testTag("edit_worker_${worker.mobile}"),
+          ) {
+            Icon(Icons.Rounded.Edit, contentDescription = "Edit worker or rate")
+          }
+
+          IconButton(
+            onClick = onDelete,
+            modifier = Modifier.size(48.dp).testTag("delete_worker_${worker.mobile}"),
+          ) {
+            Icon(
+              Icons.Rounded.DeleteOutline,
+              contentDescription = "Delete worker",
+              tint = MaterialTheme.colorScheme.error,
+            )
           }
         }
-
-        OutlinedButton(
-          onClick = onPay,
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.height(48.dp).testTag("pay_button_${worker.mobile}"),
+      } else {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+          modifier = Modifier.fillMaxWidth(),
         ) {
-          Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text("Pay", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-
-        IconButton(
-          onClick = onEdit,
-          modifier = Modifier.size(48.dp).testTag("edit_worker_${worker.mobile}"),
-        ) {
-          Icon(Icons.Rounded.Edit, contentDescription = "Edit worker or rate")
-        }
-
-        IconButton(
-          onClick = onDelete,
-          modifier = Modifier.size(48.dp).testTag("delete_worker_${worker.mobile}"),
-        ) {
-          Icon(
-            Icons.Rounded.DeleteOutline,
-            contentDescription = "Delete worker",
-            tint = MaterialTheme.colorScheme.error,
+          Text(
+            text = "Auditor View-Only Access • শুধুমাত্র দেখার অনুমতি",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
           )
         }
       }
@@ -965,6 +1093,31 @@ private fun AdminWorkLogCard(
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
       )
+      if (log.checkInLocation.isNotBlank() || log.checkOutLocation.isNotBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            Icons.Rounded.LocationOn,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(14.dp),
+          )
+          val locText =
+            when {
+              log.checkInLocation.isNotBlank() && log.checkOutLocation.isNotBlank() ->
+                "In: ${log.checkInLocation} • Out: ${log.checkOutLocation}"
+              log.checkInLocation.isNotBlank() -> "Check-In: ${log.checkInLocation}"
+              else -> "Check-Out: ${log.checkOutLocation}"
+            }
+          Text(
+            text = locText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
       if (log.note.isNotBlank()) {
         Text(
           text = log.note,
@@ -1077,6 +1230,142 @@ private fun AdminPaymentCard(
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+      }
+    }
+  }
+}
+
+@Composable
+private fun RoleAndSyncBanner(
+  role: String,
+  isFirebaseConfigured: Boolean,
+  isCloudSynced: Boolean,
+  onUpgradeToOtpSync: () -> Unit,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("role_and_sync_banner"),
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Security,
+          contentDescription = "Controller Role",
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = ControllerRole.shortBadge(role),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector =
+            if (isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+          contentDescription = "Cloud Sync Status",
+          tint =
+            if (isCloudSynced) LiveGreen
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text =
+            when {
+              isCloudSynced -> "Cloud Sync Live"
+              isFirebaseConfigured -> "Local Preview"
+              else -> "Local Mode"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color =
+            if (isCloudSynced) LiveGreen
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!isCloudSynced && isFirebaseConfigured) {
+          TextButton(
+            onClick = onUpgradeToOtpSync,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier.height(48.dp).testTag("admin_upgrade_otp_button"),
+          ) {
+            Text("Verify OTP", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LocationStatusBanner(
+  hasPermission: Boolean,
+  isGpsEnabled: Boolean,
+  onRequestPermission: () -> Unit,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("location_status_banner"),
+    shape = RoundedCornerShape(14.dp),
+    color =
+      if (hasPermission) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+      else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector =
+            if (hasPermission) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff,
+          contentDescription = "Site GPS Status",
+          tint =
+            if (hasPermission) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.error,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text =
+            when {
+              !hasPermission ->
+                "Location permission required for Check-In GPS • লোকেশন পারমিশন দিন"
+              !isGpsEnabled ->
+                "Location granted (enable device GPS for coordinates)"
+              else -> "Site GPS Active • চেক-ইন/আউটে লোকেশন সেভ হবে"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color =
+            if (hasPermission) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onErrorContainer,
+        )
+      }
+      if (!hasPermission) {
+        Spacer(modifier = Modifier.width(8.dp))
+        Button(
+          onClick = onRequestPermission,
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.height(48.dp).testTag("grant_location_button"),
+        ) {
+          Text("Allow • অনুমতি", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
       }
     }
   }

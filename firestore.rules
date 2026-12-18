@@ -1,0 +1,355 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Helper Primitives ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedPhone() {
+      return isSignedIn() &&
+             ('phone_number' in request.auth.token) &&
+             request.auth.token.phone_number is string &&
+             request.auth.token.phone_number.size() >= 8 &&
+             request.auth.token.phone_number.size() <= 20;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhoneE164(phone) {
+      return phone is string && phone.size() >= 8 && phone.size() <= 20 && phone.matches('^\\+[1-9][0-9]{6,18}$');
+    }
+
+    function workspaceMetaPath() {
+      return /databases/$(database)/documents/meta/workspace;
+    }
+
+    function workspaceExists() {
+      return exists(workspaceMetaPath());
+    }
+
+    function isBootstrapBatchOwner() {
+      return hasVerifiedPhone() &&
+             !workspaceExists() &&
+             existsAfter(workspaceMetaPath()) &&
+             getAfter(workspaceMetaPath()).data.primaryAdminPhone == request.auth.token.phone_number;
+    }
+
+    function controllerAuthPath() {
+      return /databases/$(database)/documents/authorized_controllers/$(request.auth.token.phone_number);
+    }
+
+    function isAuthorizedController() {
+      return hasVerifiedPhone() && exists(controllerAuthPath());
+    }
+
+    function controllerRole() {
+      return get(controllerAuthPath()).data.role;
+    }
+
+    function isPrimaryAdmin() {
+      return isAuthorizedController() && controllerRole() == 'PRIMARY_ADMIN';
+    }
+
+    function canWriteLedger() {
+      return isAuthorizedController() &&
+             (controllerRole() == 'PRIMARY_ADMIN' || controllerRole() == 'SITE_CONTROLLER');
+    }
+
+    function workerPhonePath() {
+      return /databases/$(database)/documents/worker_phones/$(request.auth.token.phone_number);
+    }
+
+    function isVerifiedWorkerFor(workerId) {
+      return hasVerifiedPhone() &&
+             exists(workerPhonePath()) &&
+             get(workerPhonePath()).data.workerId == workerId;
+    }
+
+    function isValidRole(role) {
+      return role is string && (role == 'PRIMARY_ADMIN' || role == 'SITE_CONTROLLER' || role == 'VIEWER_AUDITOR');
+    }
+
+    function isValidServerTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ---- Validation Helpers ----
+
+    function isValidWorkspaceMeta(data) {
+      return data.keys().hasAll(['initialized', 'primaryAdminPhone', 'updatedAt']) &&
+             data.keys().hasOnly(['initialized', 'primaryAdminPhone', 'updatedAt']) &&
+             data.initialized == true &&
+             isValidPhoneE164(data.primaryAdminPhone) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidAuthorizedController(data, phoneKey) {
+      return data.keys().hasAll(['controllerId', 'name', 'mobile', 'phoneE164', 'role', 'employeeId', 'updatedAt']) &&
+             data.keys().hasOnly(['controllerId', 'name', 'mobile', 'phoneE164', 'role', 'employeeId', 'updatedAt']) &&
+             isValidId(data.controllerId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.phoneE164 == phoneKey &&
+             isValidRole(data.role) &&
+             data.employeeId is string && data.employeeId.size() <= 24 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidController(data) {
+      return data.keys().hasAll(['name', 'mobile', 'employeeId', 'role', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'mobile', 'employeeId', 'role', 'photoUri', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.employeeId is string && data.employeeId.size() <= 24 &&
+             isValidRole(data.role) &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 2048)) &&
+             data.createdAt is int && data.createdAt >= 0 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkerPhone(data, phoneKey) {
+      return data.keys().hasAll(['workerId', 'mobile', 'phoneE164', 'updatedAt']) &&
+             data.keys().hasOnly(['workerId', 'mobile', 'phoneE164', 'updatedAt']) &&
+             isValidId(data.workerId) &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.phoneE164 == phoneKey &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWorker(data) {
+      return data.keys().hasAll([
+               'name', 'role', 'mobile', 'hourlyRate', 'isCheckedIn',
+               'activeCheckInLocation', 'lastUpdatedBy', 'employeeId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name', 'role', 'mobile', 'hourlyRate', 'isCheckedIn',
+               'activeStartTime', 'activeRateApplied', 'activeRecordedById', 'activeRecordedByName',
+               'activeCheckInLocation', 'lastUpdatedBy', 'employeeId', 'photoUri', 'createdAt', 'updatedAt'
+             ]) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.role is string && data.role.size() >= 1 && data.role.size() <= 80 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.hourlyRate is number && data.hourlyRate > 0 &&
+             data.isCheckedIn is bool &&
+             (!('activeStartTime' in data) || (data.activeStartTime is int && data.activeStartTime >= 0)) &&
+             (!('activeRateApplied' in data) || (data.activeRateApplied is number && data.activeRateApplied > 0)) &&
+             (!('activeRecordedById' in data) || isValidId(data.activeRecordedById)) &&
+             (!('activeRecordedByName' in data) || (data.activeRecordedByName is string && data.activeRecordedByName.size() <= 120)) &&
+             data.activeCheckInLocation is string && data.activeCheckInLocation.size() <= 160 &&
+             data.lastUpdatedBy is string && data.lastUpdatedBy.size() <= 120 &&
+             data.employeeId is string && data.employeeId.size() <= 24 &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 2048)) &&
+             data.createdAt is int && data.createdAt >= 0 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkLog(data) {
+      return data.keys().hasAll([
+               'workerId', 'workerName', 'startTime', 'endTime', 'durationMillis',
+               'rateApplied', 'earnedAmount', 'recordedById', 'recordedByName',
+               'checkInLocation', 'checkOutLocation', 'note', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'workerId', 'workerName', 'startTime', 'endTime', 'durationMillis',
+               'rateApplied', 'earnedAmount', 'recordedById', 'recordedByName',
+               'checkInLocation', 'checkOutLocation', 'note', 'updatedAt'
+             ]) &&
+             isValidId(data.workerId) &&
+             data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120 &&
+             data.startTime is int && data.startTime >= 0 &&
+             data.endTime is int && data.endTime >= data.startTime &&
+             data.durationMillis is int && data.durationMillis >= 0 &&
+             data.rateApplied is number && data.rateApplied > 0 &&
+             data.earnedAmount is number && data.earnedAmount >= 0 &&
+             isValidId(data.recordedById) &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+             data.checkInLocation is string && data.checkInLocation.size() <= 160 &&
+             data.checkOutLocation is string && data.checkOutLocation.size() <= 160 &&
+             data.note is string && data.note.size() <= 500 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+               'workerId', 'workerName', 'amount', 'mode', 'paymentDate',
+               'note', 'recordedById', 'recordedByName', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'workerId', 'workerName', 'amount', 'mode', 'paymentDate',
+               'note', 'recordedById', 'recordedByName', 'updatedAt'
+             ]) &&
+             isValidId(data.workerId) &&
+             data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120 &&
+             data.amount is number && data.amount > 0 &&
+             data.mode is string && (data.mode == 'Cash' || data.mode == 'UPI' || data.mode == 'Bank Transfer') &&
+             data.paymentDate is int && data.paymentDate >= 0 &&
+             data.note is string && data.note.size() <= 500 &&
+             isValidId(data.recordedById) &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidRateChange(data) {
+      return data.keys().hasAll([
+               'workerId', 'workerName', 'oldRate', 'newRate',
+               'recordedById', 'recordedByName', 'changedAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'workerId', 'workerName', 'oldRate', 'newRate',
+               'recordedById', 'recordedByName', 'changedAt', 'updatedAt'
+             ]) &&
+             isValidId(data.workerId) &&
+             data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120 &&
+             data.oldRate is number && data.oldRate > 0 &&
+             data.newRate is number && data.newRate > 0 &&
+             isValidId(data.recordedById) &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+             data.changedAt is int && data.changedAt >= 0 &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicSiteConfig(data) {
+      return data.keys().hasOnly([
+               'siteTitle', 'siteSubtitle', 'noticeText',
+               'latestVersionCode', 'updateUrl', 'updateMessage', 'updatedAt'
+             ]) &&
+             (!('siteTitle' in data) || (data.siteTitle is string && data.siteTitle.size() <= 80)) &&
+             (!('siteSubtitle' in data) || (data.siteSubtitle is string && data.siteSubtitle.size() <= 120)) &&
+             (!('noticeText' in data) || (data.noticeText is string && data.noticeText.size() <= 300)) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 999999)) &&
+             (!('updateUrl' in data) || (data.updateUrl is string && data.updateUrl.size() <= 500 && (data.updateUrl == '' || data.updateUrl.matches('^https://.*')))) &&
+             (!('updateMessage' in data) || (data.updateMessage is string && data.updateMessage.size() <= 200)) &&
+             (!('updatedAt' in data) || isValidServerTimestamp(data.updatedAt));
+    }
+
+    // ---- Collection Rules ----
+
+    match /meta/{docId} {
+      allow get: if docId == 'workspace' && hasVerifiedPhone();
+      allow list: if false;
+      allow create: if docId == 'workspace' &&
+                       hasVerifiedPhone() &&
+                       !workspaceExists() &&
+                       isValidWorkspaceMeta(incoming()) &&
+                       incoming().primaryAdminPhone == request.auth.token.phone_number;
+      allow update: if docId == 'workspace' &&
+                       isPrimaryAdmin() &&
+                       isValidWorkspaceMeta(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['primaryAdminPhone', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /authorized_controllers/{phoneE164} {
+      allow get: if hasVerifiedPhone() &&
+                    (phoneE164 == request.auth.token.phone_number || isAuthorizedController());
+      allow list: if isAuthorizedController();
+      allow create: if isValidPhoneE164(phoneE164) &&
+                       isValidAuthorizedController(incoming(), phoneE164) &&
+                       (isPrimaryAdmin() || isBootstrapBatchOwner());
+      allow update: if isValidPhoneE164(phoneE164) &&
+                       isPrimaryAdmin() &&
+                       isValidAuthorizedController(incoming(), phoneE164) &&
+                       incoming().controllerId == existing().controllerId;
+      allow delete: if isValidPhoneE164(phoneE164) &&
+                       isPrimaryAdmin() &&
+                       phoneE164 != request.auth.token.phone_number;
+    }
+
+    match /controllers/{controllerId} {
+      allow get, list: if isAuthorizedController();
+      allow create: if isValidId(controllerId) &&
+                       isValidController(incoming()) &&
+                       (isPrimaryAdmin() || isBootstrapBatchOwner());
+      allow update: if isValidId(controllerId) &&
+                       isPrimaryAdmin() &&
+                       isValidController(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(controllerId) && isPrimaryAdmin();
+    }
+
+    match /worker_phones/{phoneE164} {
+      allow get: if hasVerifiedPhone() &&
+                    (phoneE164 == request.auth.token.phone_number || isAuthorizedController());
+      allow list: if isAuthorizedController();
+      allow create, update: if isValidPhoneE164(phoneE164) &&
+                               isValidWorkerPhone(incoming(), phoneE164) &&
+                               (canWriteLedger() || isBootstrapBatchOwner());
+      allow delete: if isValidPhoneE164(phoneE164) && canWriteLedger();
+    }
+
+    match /workers/{workerId} {
+      allow get, list: if true;
+      allow create: if isValidId(workerId) &&
+                       isValidWorker(incoming()) &&
+                       (canWriteLedger() || isBootstrapBatchOwner());
+      allow update: if isValidId(workerId) &&
+                       isValidWorker(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (canWriteLedger() ||
+                        (isVerifiedWorkerFor(workerId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'updatedAt'])));
+      allow delete: if isValidId(workerId) && canWriteLedger();
+    }
+
+    match /work_logs/{logId} {
+      allow get, list: if true;
+      allow create: if isValidId(logId) &&
+                       isValidWorkLog(incoming()) &&
+                       (canWriteLedger() || isBootstrapBatchOwner());
+      allow update: if isValidId(logId) &&
+                       canWriteLedger() &&
+                       isValidWorkLog(incoming()) &&
+                       incoming().workerId == existing().workerId;
+      allow delete: if isValidId(logId) && canWriteLedger();
+    }
+
+    match /payments/{paymentId} {
+      allow get, list: if true;
+      allow create: if isValidId(paymentId) &&
+                       isValidPayment(incoming()) &&
+                       (canWriteLedger() || isBootstrapBatchOwner());
+      allow update: if isValidId(paymentId) &&
+                       canWriteLedger() &&
+                       isValidPayment(incoming()) &&
+                       incoming().workerId == existing().workerId;
+      allow delete: if isValidId(paymentId) && canWriteLedger();
+    }
+
+    match /rate_changes/{rateChangeId} {
+      allow get, list: if true;
+      allow create: if isValidId(rateChangeId) &&
+                       isValidRateChange(incoming()) &&
+                       (canWriteLedger() || isBootstrapBatchOwner());
+      allow update: if isValidId(rateChangeId) &&
+                       canWriteLedger() &&
+                       isValidRateChange(incoming()) &&
+                       incoming().workerId == existing().workerId;
+      allow delete: if isValidId(rateChangeId) && canWriteLedger();
+    }
+
+    match /public_config/{docId} {
+      allow get, list: if docId == 'site';
+      allow create, update: if docId == 'site' &&
+                               (isPrimaryAdmin() || isBootstrapBatchOwner()) &&
+                               isValidPublicSiteConfig(incoming());
+      allow delete: if docId == 'site' && isPrimaryAdmin();
+    }
+  }
+}
